@@ -276,7 +276,26 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
     ):
         assert self.is_preflight_request(preflight_request)
 
-        resource = self._request_resource(preflight_request)
+        # Resolve the actual target route for requested_method so preflight
+        # uses the resource that handles the real request across unmerged or
+        # overlapping resources.
+        target_match_info = await self._router.resolve(
+            preflight_request.clone(method=requested_method)
+        )
+        if target_match_info.http_exception is None:
+            target_route = target_match_info.route
+            resource = target_route.resource
+            if resource not in self._resource_config:
+                raise KeyError(requested_method)
+            if target_route.method == hdrs.METH_ANY and _is_web_view(
+                target_route, strict=False
+            ):
+                return target_route.handler.get_request_config(
+                    preflight_request, requested_method
+                )
+        else:
+            resource = self._request_resource(preflight_request)
+
         resource_config = self._resource_config[resource]
         defaulted_config = collections.ChainMap(
             resource_config.default_config, self._default_config

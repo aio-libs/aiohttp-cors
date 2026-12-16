@@ -14,10 +14,12 @@
 
 """aiohttp_cors.cors_config unit tests."""
 
+import asyncio
+
 import pytest
 
-from aiohttp import web
-from aiohttp_cors import CorsConfig, CorsViewMixin, ResourceOptions
+from aiohttp import hdrs, test_utils, web
+from aiohttp_cors import CorsConfig, CorsViewMixin, ResourceOptions, setup
 
 
 async def _handler(request):
@@ -118,3 +120,170 @@ def test_disable_bare_view(app, cors):
     route = app.router.add_route("*", "/", View)
     with pytest.raises(ValueError):
         cors.add(route)
+
+
+def test_unmerged_resources_preflight(app):
+    """Test preflight when separate resources share the same path."""
+    cors = CorsConfig(app)
+    post_route = app.router.add_route("POST", "/a", _handler)
+    get_route = app.router.add_route("GET", "/b", _handler)
+    put_route = app.router.add_route("PUT", "/a", _handler)
+
+    cors.add(post_route, {"http://post.example.org": ResourceOptions()})
+    cors.add(get_route, {"http://get.example.org": ResourceOptions()})
+    cors.add(put_route, {"http://put.example.org": ResourceOptions()})
+
+    async def verify():
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            resp_post = await client.options(
+                "/a",
+                headers={
+                    hdrs.ORIGIN: "http://post.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "POST",
+                },
+            )
+            assert resp_post.status == 200
+            assert (
+                resp_post.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://post.example.org"
+            )
+
+            resp_put = await client.options(
+                "/a",
+                headers={
+                    hdrs.ORIGIN: "http://put.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "PUT",
+                },
+            )
+            assert resp_put.status == 200
+            assert (
+                resp_put.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://put.example.org"
+            )
+
+            resp_delete = await client.options(
+                "/a",
+                headers={
+                    hdrs.ORIGIN: "http://put.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "DELETE",
+                },
+            )
+            assert resp_delete.status == 403
+
+    asyncio.run(verify())
+
+
+def test_overlapping_dynamic_resources_preflight(app, cors):
+    """Test preflight when a generic dynamic resource precedes a specific one."""
+    generic = app.router.add_resource("/items/{a}/{b}")
+    cors.add(generic.add_route("GET", _handler))
+
+    specific = app.router.add_resource("/items/{a}/merge")
+    cors.add(specific.add_route("PUT", _handler))
+
+    async def verify():
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            resp = await client.options(
+                "/items/123/merge",
+                headers={
+                    hdrs.ORIGIN: "http://example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "PUT",
+                },
+            )
+            assert resp.status == 200
+            assert (
+                resp.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://example.org"
+            )
+
+            resp_denied = await client.options(
+                "/items/123/other",
+                headers={
+                    hdrs.ORIGIN: "http://example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "PUT",
+                },
+            )
+            assert resp_denied.status == 403
+
+    asyncio.run(verify())
+
+
+def test_unmerged_resource_without_cors_denied(app, cors):
+    """Preflight must deny a method handled by a non-CORS resource."""
+    cors.add(app.router.add_route("POST", "/a", _handler))
+    cors.add(app.router.add_route("GET", "/b", _handler))
+    app.router.add_route("PUT", "/a", _handler)
+
+    async def verify():
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            resp = await client.options(
+                "/a",
+                headers={
+                    hdrs.ORIGIN: "http://example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "PUT",
+                },
+            )
+            assert resp.status == 403
+
+    asyncio.run(verify())
+
+
+def test_unmerged_resources_with_web_view_preflight(app):
+    """Test preflight for method-specific and wildcard web.View routes."""
+    cors = setup(app)
+
+    class PutView(web.View, CorsViewMixin):
+        cors_config = {"http://view.example.org": ResourceOptions()}
+
+        async def put(self):
+            return web.Response(text="Done")
+
+    cors.add(
+        app.router.add_route("POST", "/a", _handler),
+        {"http://post.example.org": ResourceOptions()},
+    )
+    cors.add(app.router.add_route("GET", "/b", _handler))
+    cors.add(app.router.add_route("*", "/a", PutView))
+    cors.add(
+        app.router.add_route("GET", "/single", _View),
+        {"http://explicit.example.org": ResourceOptions()},
+    )
+
+    async def verify():
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            resp_view = await client.options(
+                "/a",
+                headers={
+                    hdrs.ORIGIN: "http://view.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "PUT",
+                },
+            )
+            assert resp_view.status == 200
+            assert (
+                resp_view.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://view.example.org"
+            )
+
+            resp_missing = await client.options(
+                "/a",
+                headers={
+                    hdrs.ORIGIN: "http://view.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "DELETE",
+                },
+            )
+            assert resp_missing.status == 403
+
+            resp_method_view = await client.options(
+                "/single",
+                headers={
+                    hdrs.ORIGIN: "http://explicit.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "GET",
+                },
+            )
+            assert resp_method_view.status == 200
+            assert (
+                resp_method_view.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://explicit.example.org"
+            )
+
+    asyncio.run(verify())

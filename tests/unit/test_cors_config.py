@@ -14,9 +14,11 @@
 
 """aiohttp_cors.cors_config unit tests."""
 
+import asyncio
+
 import pytest
 
-from aiohttp import web
+from aiohttp import hdrs, test_utils, web
 from aiohttp_cors import CorsConfig, CorsViewMixin, ResourceOptions
 
 
@@ -118,3 +120,82 @@ def test_disable_bare_view(app, cors):
     route = app.router.add_route("*", "/", View)
     with pytest.raises(ValueError):
         cors.add(route)
+
+
+def test_any_method_route(app, cors):
+    """Test adding a non-view route registered with '*' method."""
+    route = app.router.add_route("*", "/graphql", _handler)
+    cors.add(route)
+    assert len(app.router.keys()) == 0
+
+    async def verify():
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            preflight = await client.options(
+                "/graphql",
+                headers={
+                    hdrs.ORIGIN: "http://example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "POST",
+                },
+            )
+            assert preflight.status == 200
+            assert (
+                preflight.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://example.org"
+            )
+            assert preflight.headers.get(hdrs.ACCESS_CONTROL_ALLOW_METHODS) == "POST"
+
+            resp = await client.post(
+                "/graphql", headers={hdrs.ORIGIN: "http://example.org"}
+            )
+            assert resp.status == 200
+            assert (
+                resp.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://example.org"
+            )
+
+    asyncio.run(verify())
+
+
+def test_any_method_route_per_route_config(app):
+    """Test per-route CORS config on a '*' route when resource was added first."""
+    cors = CorsConfig(app)
+    resource = cors.add(app.router.add_resource("/graphql"))
+    cors.add(
+        resource.add_route("*", _handler),
+        {"http://client.example.org": ResourceOptions()},
+    )
+
+    async def verify():
+        async with test_utils.TestClient(test_utils.TestServer(app)) as client:
+            preflight = await client.options(
+                "/graphql",
+                headers={
+                    hdrs.ORIGIN: "http://client.example.org",
+                    hdrs.ACCESS_CONTROL_REQUEST_METHOD: "POST",
+                },
+            )
+            assert preflight.status == 200
+            assert (
+                preflight.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://client.example.org"
+            )
+
+            resp = await client.post(
+                "/graphql", headers={hdrs.ORIGIN: "http://client.example.org"}
+            )
+            assert resp.status == 200
+            assert (
+                resp.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN)
+                == "http://client.example.org"
+            )
+
+    asyncio.run(verify())
+
+
+def test_any_method_with_existing_options_route(app, cors):
+    """Explicit OPTIONS handler alongside '*' still raises ValueError."""
+    resource = app.router.add_resource("/graphql")
+    resource.add_route("OPTIONS", _handler)
+    resource.add_route("*", _handler)
+    with pytest.raises(ValueError, match="already has OPTIONS handler"):
+        cors.add(resource)

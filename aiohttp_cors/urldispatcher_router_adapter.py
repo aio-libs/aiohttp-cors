@@ -149,6 +149,7 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
             if resource in self._resources_with_preflight_handlers:
                 # Preflight handler already added for this resource.
                 return
+            any_route = None
             for route_obj in resource:
                 if route_obj.method == hdrs.METH_OPTIONS:
                     if route_obj.handler is handler:
@@ -164,13 +165,17 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                         self._preflight_routes.add(route_obj)
                         self._resources_with_preflight_handlers.add(resource)
                         return
-                    else:
-                        raise ValueError(
-                            "{!r} already has a '*' handler "
-                            "for all methods".format(resource)
-                        )
+                    any_route = route_obj
 
-            preflight_route = resource.add_route(hdrs.METH_OPTIONS, handler)
+            if any_route is not None:
+                # Register OPTIONS directly because Resource.add_route rejects
+                # new routes when a '*' route is already present.
+                preflight_route = web.ResourceRoute(
+                    hdrs.METH_OPTIONS, handler, resource
+                )
+                resource.register_route(preflight_route)
+            else:
+                preflight_route = resource.add_route(hdrs.METH_OPTIONS, handler)
             self._preflight_routes.add(preflight_route)
             self._resources_with_preflight_handlers.add(resource)
 
@@ -286,12 +291,20 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
         if options is not None and options.is_method_allowed(requested_method):
             # Requested method enabled for CORS in defaults, override it with
             # explicit route configuration (if any).
-            route_config = resource_config.method_config.get(requested_method, {})
+            route_config = resource_config.method_config.get(
+                requested_method,
+                resource_config.method_config.get(hdrs.METH_ANY, {}),
+            )
 
         else:
             # Requested method is not enabled in defaults.
             # Enable CORS for it only if explicit configuration exists.
-            route_config = resource_config.method_config[requested_method]
+            if requested_method in resource_config.method_config:
+                route_config = resource_config.method_config[requested_method]
+            elif hdrs.METH_ANY in resource_config.method_config:
+                route_config = resource_config.method_config[hdrs.METH_ANY]
+            else:
+                raise KeyError(requested_method)
 
         defaulted_config = collections.ChainMap(route_config, defaulted_config)
 
@@ -313,7 +326,10 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                 request, request.method
             )
         else:
-            method_config = resource_config.method_config.get(request.method, {})
+            method_config = resource_config.method_config.get(
+                request.method,
+                resource_config.method_config.get(hdrs.METH_ANY, {}),
+            )
         defaulted_config = collections.ChainMap(
             method_config, resource_config.default_config, self._default_config
         )

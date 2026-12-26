@@ -17,8 +17,12 @@
 import collections
 import collections.abc
 import numbers
+from collections.abc import Sequence
+from typing import Literal, Optional, Union
 
 __all__ = ("ResourceOptions",)
+
+_Names = Union[Literal["*"], Sequence[str]]
 
 
 def _is_proper_sequence(seq):
@@ -45,11 +49,11 @@ class ResourceOptions(
     def __init__(
         self,
         *,
-        allow_credentials=False,
-        expose_headers=(),
-        allow_headers=(),
-        max_age=None,
-        allow_methods=None
+        allow_credentials: bool = False,
+        expose_headers: _Names = (),
+        allow_headers: _Names = (),
+        max_age: Optional[int] = None,
+        allow_methods: Optional[_Names] = None
     ):
         """Construct resource CORS options.
 
@@ -169,7 +173,7 @@ class ResourceOptions(
             allow_methods=_allow_methods,
         )
 
-    def is_method_allowed(self, method):
+    def is_method_allowed(self, method: str) -> bool:
         if self.allow_methods is None:
             return False
 

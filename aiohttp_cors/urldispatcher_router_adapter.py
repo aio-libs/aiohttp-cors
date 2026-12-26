@@ -103,12 +103,8 @@ def _is_web_view(entity, strict=True):
 
 
 def _is_any_method_route(route):
-    """Is `route` a '*' route and the only one besides the preflight handler."""
-    return (
-        route.method == hdrs.METH_ANY
-        and not _is_web_view(route, strict=False)
-        and len(route.resource) == 2
-    )
+    """Is `route` a '*' route that is no web view."""
+    return route.method == hdrs.METH_ANY and not _is_web_view(route, strict=False)
 
 
 class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
@@ -283,10 +279,12 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                 f"Resource or ResourceRoute expected, got {routing_entity!r}"
             )
 
-    async def _check_any_method_route(
+    async def _get_requested_route(
         self, preflight_request: web.Request, requested_method: str
-    ):
-        """Raise KeyError if another resource handles the requested method."""
+    ) -> web.AbstractRoute:
+        """Get the route of the resource that handles the requested method.
+
+        Raise KeyError if another resource handles it."""
         if requested_method == hdrs.METH_ANY:
             # Browsers would treat '*' in the response as all methods.
             raise KeyError(requested_method)
@@ -300,6 +298,7 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
         match_info = await root_app.router.resolve(request)
         if match_info.route.resource is not self._request_resource(preflight_request):
             raise KeyError(requested_method)
+        return match_info.route
 
     async def get_preflight_request_config(
         self, preflight_request: web.Request, origin: str, requested_method: str
@@ -312,8 +311,8 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
         if hdrs.METH_ANY in resource_config.method_config and any(
             map(_is_any_method_route, resource)
         ):
-            await self._check_any_method_route(preflight_request, requested_method)
-            config_method = hdrs.METH_ANY
+            route = await self._get_requested_route(preflight_request, requested_method)
+            config_method = route.method
         defaulted_config = collections.ChainMap(
             resource_config.default_config, self._default_config
         )

@@ -220,13 +220,15 @@ async def test_any_method_route_config_not_shared(app, aiohttp_client):
     )
     client = await aiohttp_client(app)
 
-    headers = {hdrs.ORIGIN: "http://client.example.org"}
-    resp = await client.get("/graphql", headers=headers)
-    assert hdrs.ACCESS_CONTROL_ALLOW_ORIGIN not in resp.headers
+    origin = "http://client.example.org"
+    for method, allowed, status in (("GET", None, 403), ("POST", origin, 200)):
+        headers = {hdrs.ORIGIN: origin}
+        resp = await client.request(method, "/graphql", headers=headers)
+        assert resp.headers.get(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN) == allowed, method
 
-    headers[hdrs.ACCESS_CONTROL_REQUEST_METHOD] = "GET"
-    resp = await client.options("/graphql", headers=headers)
-    assert resp.status == 403
+        headers[hdrs.ACCESS_CONTROL_REQUEST_METHOD] = method
+        resp = await client.options("/graphql", headers=headers)
+        assert resp.status == status, method
 
 
 async def test_any_method_route_after_other_resource(app, cors, aiohttp_client):

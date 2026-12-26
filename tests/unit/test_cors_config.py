@@ -199,3 +199,47 @@ def test_any_method_with_existing_options_route(app, cors):
     resource.add_route("*", _handler)
     with pytest.raises(ValueError, match="already has OPTIONS handler"):
         cors.add(resource)
+
+
+def test_any_method_route_next_to_other_route(app, cors):
+    """Test '*' route of a resource that has another route."""
+    app.router.add_route("GET", "/graphql", _handler)
+    route = app.router.add_route("*", "/graphql", _handler)
+    with pytest.raises(ValueError, match="already has a '\\*' handler"):
+        cors.add(route)
+
+
+async def test_any_method_route_config_not_shared(app, aiohttp_client):
+    """Test that config of '*' route does not apply to other routes."""
+    cors = CorsConfig(app)
+    resource = cors.add(app.router.add_resource("/graphql"))
+    resource.add_route("GET", _handler)
+    cors.add(
+        resource.add_route("*", _handler),
+        {"http://client.example.org": ResourceOptions()},
+    )
+    client = await aiohttp_client(app)
+
+    headers = {hdrs.ORIGIN: "http://client.example.org"}
+    resp = await client.get("/graphql", headers=headers)
+    assert hdrs.ACCESS_CONTROL_ALLOW_ORIGIN not in resp.headers
+
+    headers[hdrs.ACCESS_CONTROL_REQUEST_METHOD] = "GET"
+    resp = await client.options("/graphql", headers=headers)
+    assert resp.status == 403
+
+
+async def test_any_method_route_after_other_resource(app, cors, aiohttp_client):
+    """Test preflight when another resource handles one of the methods."""
+    app.router.add_route("DELETE", "/graphql", _handler)
+    app.router.add_route("GET", "/", _handler)
+    cors.add(app.router.add_route("*", "/graphql", _handler))
+    client = await aiohttp_client(app)
+
+    for method, status in (("POST", 200), ("DELETE", 403), ("*", 403)):
+        headers = {
+            hdrs.ORIGIN: "http://example.org",
+            hdrs.ACCESS_CONTROL_REQUEST_METHOD: method,
+        }
+        resp = await client.options("/graphql", headers=headers)
+        assert resp.status == status, method

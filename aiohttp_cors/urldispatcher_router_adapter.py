@@ -102,6 +102,15 @@ def _is_web_view(entity, strict=True):
     return webview
 
 
+def _is_any_method_route(route):
+    """Is `route` a '*' route and the only one besides the preflight handler."""
+    return (
+        route.method == hdrs.METH_ANY
+        and not _is_web_view(route, strict=False)
+        and len(route.resource) == 2
+    )
+
+
 class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
     """Adapter for `UrlDispatcher` for Resources-based routing only.
 
@@ -149,7 +158,6 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
             if resource in self._resources_with_preflight_handlers:
                 # Preflight handler already added for this resource.
                 return
-            any_route = None
             for route_obj in resource:
                 if route_obj.method == hdrs.METH_OPTIONS:
                     if route_obj.handler is handler:
@@ -165,17 +173,16 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                         self._preflight_routes.add(route_obj)
                         self._resources_with_preflight_handlers.add(resource)
                         return
-                    any_route = route_obj
+                    elif len(resource) > 1:
+                        raise ValueError(
+                            "{!r} already has a '*' handler "
+                            "for all methods".format(resource)
+                        )
 
-            if any_route is not None:
-                # Register OPTIONS directly because Resource.add_route rejects
-                # new routes when a '*' route is already present.
-                preflight_route = web.ResourceRoute(
-                    hdrs.METH_OPTIONS, handler, resource
-                )
-                resource.register_route(preflight_route)
-            else:
-                preflight_route = resource.add_route(hdrs.METH_OPTIONS, handler)
+            # Register OPTIONS directly because Resource.add_route rejects
+            # new routes when a '*' route is already present.
+            preflight_route = web.ResourceRoute(hdrs.METH_OPTIONS, handler, resource)
+            resource.register_route(preflight_route)
             self._preflight_routes.add(preflight_route)
             self._resources_with_preflight_handlers.add(resource)
 
@@ -276,6 +283,24 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                 f"Resource or ResourceRoute expected, got {routing_entity!r}"
             )
 
+    async def _check_any_method_route(
+        self, preflight_request: web.Request, requested_method: str
+    ):
+        """Raise KeyError if another resource handles the requested method."""
+        if requested_method == hdrs.METH_ANY:
+            # Browsers would treat '*' in the response as all methods.
+            raise KeyError(requested_method)
+        try:
+            request = preflight_request.clone(method=requested_method)
+        except RuntimeError:
+            # The body of the request was already read. Browsers send preflight
+            # requests without a body.
+            raise KeyError(requested_method) from None
+        root_app = preflight_request.match_info.apps[0]
+        match_info = await root_app.router.resolve(request)
+        if match_info.route.resource is not self._request_resource(preflight_request):
+            raise KeyError(requested_method)
+
     async def get_preflight_request_config(
         self, preflight_request: web.Request, origin: str, requested_method: str
     ):
@@ -283,6 +308,12 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
 
         resource = self._request_resource(preflight_request)
         resource_config = self._resource_config[resource]
+        config_method = requested_method
+        if hdrs.METH_ANY in resource_config.method_config and any(
+            map(_is_any_method_route, resource)
+        ):
+            await self._check_any_method_route(preflight_request, requested_method)
+            config_method = hdrs.METH_ANY
         defaulted_config = collections.ChainMap(
             resource_config.default_config, self._default_config
         )
@@ -291,20 +322,12 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
         if options is not None and options.is_method_allowed(requested_method):
             # Requested method enabled for CORS in defaults, override it with
             # explicit route configuration (if any).
-            route_config = resource_config.method_config.get(
-                requested_method,
-                resource_config.method_config.get(hdrs.METH_ANY, {}),
-            )
+            route_config = resource_config.method_config.get(config_method, {})
 
         else:
             # Requested method is not enabled in defaults.
             # Enable CORS for it only if explicit configuration exists.
-            if requested_method in resource_config.method_config:
-                route_config = resource_config.method_config[requested_method]
-            elif hdrs.METH_ANY in resource_config.method_config:
-                route_config = resource_config.method_config[hdrs.METH_ANY]
-            else:
-                raise KeyError(requested_method)
+            route_config = resource_config.method_config[config_method]
 
         defaulted_config = collections.ChainMap(route_config, defaulted_config)
 
@@ -326,10 +349,8 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                 request, request.method
             )
         else:
-            method_config = resource_config.method_config.get(
-                request.method,
-                resource_config.method_config.get(hdrs.METH_ANY, {}),
-            )
+            method = hdrs.METH_ANY if _is_any_method_route(route) else request.method
+            method_config = resource_config.method_config.get(method, {})
         defaulted_config = collections.ChainMap(
             method_config, resource_config.default_config, self._default_config
         )

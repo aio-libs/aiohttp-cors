@@ -17,12 +17,15 @@
 import collections
 import collections.abc
 import numbers
-from typing import Any, FrozenSet, Literal, Optional, Sequence, Union
+from collections.abc import Sequence
+from typing import Literal, Optional, Union
 
 __all__ = ("ResourceOptions",)
 
+_Names = Union[Literal["*"], Sequence[str]]
 
-def _is_proper_sequence(seq: Any) -> bool:
+
+def _is_proper_sequence(seq):
     """Returns is seq is sequence and not string."""
     return isinstance(seq, collections.abc.Sequence) and not isinstance(seq, str)
 
@@ -47,11 +50,11 @@ class ResourceOptions(
         self,
         *,
         allow_credentials: bool = False,
-        expose_headers: Union[Literal["*"], Sequence[str]] = (),
-        allow_headers: Union[Literal["*"], Sequence[str]] = (),
+        expose_headers: _Names = (),
+        allow_headers: _Names = (),
         max_age: Optional[int] = None,
-        allow_methods: Optional[Union[Literal["*"], Sequence[str]]] = None
-    ) -> None:
+        allow_methods: Optional[_Names] = None
+    ):
         """Construct resource CORS options.
 
         Options will be normalized.
@@ -94,12 +97,12 @@ class ResourceOptions(
     def __new__(
         cls,
         *,
-        allow_credentials: bool = False,
-        expose_headers: Union[Literal["*"], Sequence[str]] = (),
-        allow_headers: Union[Literal["*"], Sequence[str]] = (),
-        max_age: Optional[int] = None,
-        allow_methods: Optional[Union[Literal["*"], Sequence[str]]] = None
-    ) -> "ResourceOptions":
+        allow_credentials=False,
+        expose_headers=(),
+        allow_headers=(),
+        max_age=None,
+        allow_methods=None
+    ):
         """Normalize source parameters and store them in namedtuple."""
 
         if not isinstance(allow_credentials, bool):
@@ -110,7 +113,6 @@ class ResourceOptions(
         _allow_credentials = allow_credentials
 
         # `expose_headers` is either "*", or sequence of strings.
-        _expose_headers: Union[str, FrozenSet[str]]
         if expose_headers == "*":
             _expose_headers = expose_headers
         elif not _is_proper_sequence(expose_headers):
@@ -130,7 +132,6 @@ class ResourceOptions(
             _expose_headers = frozenset()
 
         # `allow_headers` is either "*", or set of headers in upper case.
-        _allow_headers: Union[str, FrozenSet[str]]
         if allow_headers == "*":
             _allow_headers = allow_headers
         elif not _is_proper_sequence(allow_headers):
@@ -152,7 +153,6 @@ class ResourceOptions(
                 )
             _max_age = max_age
 
-        _allow_methods: Optional[Union[str, FrozenSet[str]]]
         if allow_methods is None or allow_methods == "*":
             _allow_methods = allow_methods
         elif not _is_proper_sequence(allow_methods):

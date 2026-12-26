@@ -17,7 +17,7 @@
 import collections
 import warnings
 from collections.abc import Mapping
-from typing import Any, Optional, Union
+from typing import Any, Optional, TypeVar, Union
 
 from aiohttp import hdrs, web
 
@@ -45,8 +45,8 @@ _SIMPLE_RESPONSE_HEADERS = frozenset(
 
 
 def _parse_config_options(
-    config: Optional[Mapping[str, Union[ResourceOptions, Mapping[str, Any]]]] = None,
-) -> Any:
+    config: Mapping[str, Union[ResourceOptions, Mapping[str, Any]]] = None,
+):
     """Parse CORS configuration (default or per-route)
 
     :param config:
@@ -100,6 +100,7 @@ def _parse_config_options(
 
 
 _ConfigType = Mapping[str, Union[ResourceOptions, Mapping[str, Any]]]
+_RoutingEntity = TypeVar("_RoutingEntity")
 
 
 class _CorsConfigImpl(_PreflightHandler):
@@ -113,7 +114,7 @@ class _CorsConfigImpl(_PreflightHandler):
         # headers on non-preflight requests.
         self._app.on_response_prepare.append(self._on_response_prepare)
 
-    def add(self, routing_entity: Any, config: Optional[_ConfigType] = None) -> Any:
+    def add(self, routing_entity, config: _ConfigType = None):
         """Enable CORS for specific route or resource.
 
         If route is passed CORS is enabled for route's resource.
@@ -218,7 +219,7 @@ class CorsConfig:
         *,
         defaults: Optional[_ConfigType] = None,
         router_adapter: Optional[AbstractRouterAdapter] = None,
-    ) -> None:
+    ):
         """Construct CORS configuration.
 
         :param app:
@@ -247,10 +248,10 @@ class CorsConfig:
 
     def add(
         self,
-        routing_entity: Any,
+        routing_entity: _RoutingEntity,
         config: Optional[_ConfigType] = None,
         webview: bool = False,
-    ) -> Any:
+    ) -> _RoutingEntity:
         """Enable CORS for specific route or resource.
 
         If route is passed CORS is enabled for route's resource.

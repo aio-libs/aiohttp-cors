@@ -1,15 +1,15 @@
 import collections
-from typing import Any, Callable, Mapping, TypeVar
+from collections.abc import Mapping
+from typing import Any, Callable, Optional, TypeVar
 
 from .preflight_handler import _PreflightHandler
 from .resource_options import ResourceOptions
 
-_ConfigArg = Mapping[str, ResourceOptions]
 _F = TypeVar("_F", bound=Callable[..., Any])
 
 
-def custom_cors(config: _ConfigArg) -> Callable[[_F], _F]:
-    def wrapper(function: _F) -> _F:
+def custom_cors(config: Mapping[str, ResourceOptions]) -> Callable[[_F], _F]:
+    def wrapper(function):
         name = f"{function.__name__}_cors_config"
         setattr(function, name, config)
         return function
@@ -18,7 +18,7 @@ def custom_cors(config: _ConfigArg) -> Callable[[_F], _F]:
 
 
 class CorsViewMixin(_PreflightHandler):
-    cors_config = None
+    cors_config: Optional[Mapping[str, ResourceOptions]] = None
 
     @classmethod
     def get_request_config(cls, request, request_method):

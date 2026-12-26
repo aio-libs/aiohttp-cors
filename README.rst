@@ -351,7 +351,7 @@ You can also use ``CorsViewMixin`` on ``web.View``:
         cors_config = {
             "*": ResourceOptions(
                 allow_credentials=True,
-                allow_headers="X-Request-ID",
+                allow_headers=("X-Request-ID",),
             )
         }
 

@@ -271,41 +271,74 @@ class ResourcesUrlDispatcherRouterAdapter(AbstractRouterAdapter):
                 f"Resource or ResourceRoute expected, got {routing_entity!r}"
             )
 
+    def _get_sub_app_adapter(self, match_info: web.UrlMappingMatchInfo):
+        """Get adapter that configures CORS for the route of a sub-application.
+
+        Web views for all methods are not supported, because they take defaults
+        from the application that handles the preflight request.
+        """
+        from . import APP_CONFIG_KEY
+
+        route = match_info.route
+        if route.method == hdrs.METH_ANY and _is_web_view(route, strict=False):
+            raise KeyError(route)
+        for app in match_info.apps:
+            if APP_CONFIG_KEY in app:
+                adapter = app[APP_CONFIG_KEY]._cors_impl._router_adapter
+                if route.resource in adapter._resource_config:
+                    return adapter
+        raise KeyError(route)
+
     async def get_preflight_request_config(
         self, preflight_request: web.Request, origin: str, requested_method: str
     ):
         assert self.is_preflight_request(preflight_request)
 
+        try:
+            target_request = preflight_request.clone(method=requested_method)
+        except RuntimeError:
+            # The body of the request was already read. Browsers send preflight
+            # requests without a body.
+            raise KeyError(requested_method) from None
+
         # Resolve the actual target route for requested_method so preflight
         # uses the resource that handles the real request across unmerged or
-        # overlapping resources.
-        target_match_info = await self._router.resolve(
-            preflight_request.clone(method=requested_method)
-        )
+        # overlapping resources of the application and its sub-applications.
+        root_app = preflight_request.match_info.apps[0]
+        target_match_info = await root_app.router.resolve(target_request)
+        adapter = self
+        view_config = {}
         if target_match_info.http_exception is None:
             target_route = target_match_info.route
             resource = target_route.resource
             if resource not in self._resource_config:
-                raise KeyError(requested_method)
-            if target_route.method == hdrs.METH_ANY and _is_web_view(
+                adapter = self._get_sub_app_adapter(target_match_info)
+            elif target_route.method == hdrs.METH_ANY and _is_web_view(
                 target_route, strict=False
             ):
-                return target_route.handler.get_request_config(
+                view_config = target_route.handler.get_request_config(
                     preflight_request, requested_method
                 )
         else:
             resource = self._request_resource(preflight_request)
 
-        resource_config = self._resource_config[resource]
+        resource_config = adapter._resource_config[resource]
         defaulted_config = collections.ChainMap(
-            resource_config.default_config, self._default_config
+            resource_config.default_config, adapter._default_config
         )
 
         options = defaulted_config.get(origin, defaulted_config.get("*"))
         if options is not None and options.is_method_allowed(requested_method):
             # Requested method enabled for CORS in defaults, override it with
             # explicit route configuration (if any).
-            route_config = resource_config.method_config.get(requested_method, {})
+            route_config = view_config or resource_config.method_config.get(
+                requested_method, {}
+            )
+
+        elif view_config and hdrs.METH_ANY in resource_config.method_config:
+            # Requested method is not enabled in defaults. The view has explicit
+            # configuration, use it without resource defaults.
+            return view_config
 
         else:
             # Requested method is not enabled in defaults.

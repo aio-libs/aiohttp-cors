@@ -174,6 +174,13 @@ class _CorsConfigImpl(_PreflightHandler):
             # connection).
             return
 
+        # The config below owns the remaining CORS headers. Clear any
+        # handler/middleware values first so that, e.g., a pre-set
+        # Access-Control-Allow-Credentials cannot survive a config with
+        # allow_credentials=False (and likewise for exposed headers).
+        response.headers.popall(hdrs.ACCESS_CONTROL_ALLOW_CREDENTIALS, None)
+        response.headers.popall(hdrs.ACCESS_CONTROL_EXPOSE_HEADERS, None)
+
         # Process according to CORS 6.1.4.
         # Set exposed headers (server headers exposed to client) before
         # setting any other headers.

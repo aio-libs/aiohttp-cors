@@ -992,12 +992,8 @@ async def test_handler_set_allow_origin_is_respected(aiohttp_client):
     # The handler's explicit values win; they are neither overwritten nor
     # duplicated, even where the config disagrees (allow_credentials=True).
     assert resp.headers.getall(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN) == ["*"]
-    assert resp.headers.getall(hdrs.ACCESS_CONTROL_ALLOW_CREDENTIALS) == [
-        "false"
-    ]
-    assert resp.headers.getall(hdrs.ACCESS_CONTROL_EXPOSE_HEADERS) == [
-        "X-Handler"
-    ]
+    assert resp.headers.getall(hdrs.ACCESS_CONTROL_ALLOW_CREDENTIALS) == ["false"]
+    assert resp.headers.getall(hdrs.ACCESS_CONTROL_EXPOSE_HEADERS) == ["X-Handler"]
 
 
 async def test_preset_credentials_and_expose_headers_are_cleared(

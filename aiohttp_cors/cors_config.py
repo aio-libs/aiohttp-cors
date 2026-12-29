@@ -167,9 +167,12 @@ class _CorsConfigImpl(_PreflightHandler):
             # Terminate CORS according to CORS 6.1.2.
             return
 
-        assert hdrs.ACCESS_CONTROL_ALLOW_ORIGIN not in response.headers
-        assert hdrs.ACCESS_CONTROL_ALLOW_CREDENTIALS not in response.headers
-        assert hdrs.ACCESS_CONTROL_EXPOSE_HEADERS not in response.headers
+        if hdrs.ACCESS_CONTROL_ALLOW_ORIGIN in response.headers:
+            # The handler or a middleware has already taken care of CORS
+            # for this response. Respect its explicit headers instead of
+            # overwriting (or, previously, asserting and dropping the
+            # connection).
+            return
 
         # Process according to CORS 6.1.4.
         # Set exposed headers (server headers exposed to client) before

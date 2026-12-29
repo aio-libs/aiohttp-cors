@@ -950,3 +950,41 @@ async def test_static_route(aiohttp_client):
 # TODO: test different combinations of ResourceOptions options.
 # TODO: remove deplication of resource/not resource configuration using
 # pytest's fixtures.
+
+
+async def test_handler_set_allow_origin_is_respected(aiohttp_client):
+    """A handler/middleware that already set CORS headers must not crash.
+
+    Regression test: _on_response_prepare asserted that
+    Access-Control-Allow-Origin was absent, so any response that already
+    carried it (e.g. set by an auth/CORS middleware) raised AssertionError
+    and dropped the connection.
+    """
+    app = web.Application()
+
+    async def cors_handler(request):
+        return web.Response(
+            text=TEST_BODY,
+            headers={hdrs.ACCESS_CONTROL_ALLOW_ORIGIN: "*"},
+        )
+
+    route = app.router.add_get("/resource", cors_handler)
+    cors = _setup(
+        app,
+        defaults={
+            "http://client.example.org": ResourceOptions(
+                allow_credentials=True,
+            )
+        },
+    )
+    cors.add(route)
+
+    client = await aiohttp_client(app)
+    resp = await client.get(
+        "/resource", headers={hdrs.ORIGIN: "http://client.example.org"}
+    )
+    assert resp.status == 200
+    assert await resp.text() == TEST_BODY
+    # The handler's explicit value wins; it is neither overwritten nor
+    # duplicated.
+    assert resp.headers.getall(hdrs.ACCESS_CONTROL_ALLOW_ORIGIN) == ["*"]

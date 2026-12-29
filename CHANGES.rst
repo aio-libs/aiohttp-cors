@@ -2,6 +2,13 @@
  CHANGES
 =========
 
+Unreleased
+==========
+
+- Respect an ``Access-Control-Allow-Origin`` header already set by the
+  handler or a middleware instead of raising ``AssertionError`` and
+  dropping the connection.
+
 0.8.1 (2025-03-31)
 ==================
 
